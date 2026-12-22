@@ -80,7 +80,7 @@ That is the exact absolute path inside the NiFi container that should be used in
 - Console: `http://localhost:9001`
 - Credentials:
   - User: `minioadmin`
-  - Password: `minioadmin123`
+  - Password: `${MINIO_ROOT_PASSWORD}`
 
 ### ClickHouse
 
@@ -89,21 +89,21 @@ That is the exact absolute path inside the NiFi container that should be used in
 - Native interface: `localhost:9002`
 - Browser / HTTP auth credentials:
   - Username: `analytics_user`
-  - Password: `Analytics123!`
+  - Password: `${CLICKHOUSE_PASSWORD}`
   - Database to use in examples: `analytics`
 
 ## 4. How Everything Is Linked
 
 The shared logging path:
 
-- On the VM host: `/home/adam/Desktop/big-data-app/logs/app.log`
+- On the VM host: `./logs/app.log`
 - In the web app container: `/app/logs/app.log`
 - In the NiFi container: `/opt/nifi/app-logs/app.log`
 
 The Docker volume design:
 
 - `app-logs` is a named Docker volume
-- It is backed by the host directory `/home/adam/Desktop/big-data-app/logs`
+- It is backed by the host directory `./logs`
 - The web app writes to it
 - NiFi mounts it read-only and consumes the exact same file
 
@@ -124,13 +124,13 @@ Examples for internal container connectivity:
 
 ## 5. Exact Commands To Build And Start The Cluster
 
+From the repository root, create `.env` from `.env.example`. Add your own values for the four passwords and set `APP_LOGS_DIR` to the absolute path of this checkout's `logs/` folder. Docker Compose reads those values for every command below. When a service UI asks for a password, enter the corresponding value from `.env`.
+
 Run these commands from your VM terminal:
 
 ```bash
-cd /home/adam/Desktop/big-data-app
 mkdir -p logs
 chmod 755 logs
-export APP_LOGS_DIR=/home/adam/Desktop/big-data-app/logs
 docker compose build
 docker compose up -d
 docker compose ps
@@ -139,10 +139,8 @@ docker compose ps
 If you want to rebuild and start in one step:
 
 ```bash
-cd /home/adam/Desktop/big-data-app
 mkdir -p logs
 chmod 755 logs
-export APP_LOGS_DIR=/home/adam/Desktop/big-data-app/logs
 docker compose up -d --build
 ```
 
@@ -151,40 +149,30 @@ docker compose up -d --build
 Start existing containers again:
 
 ```bash
-cd /home/adam/Desktop/big-data-app
-export APP_LOGS_DIR=/home/adam/Desktop/big-data-app/logs
 docker compose up -d
 ```
 
 Restart the full stack:
 
 ```bash
-cd /home/adam/Desktop/big-data-app
-export APP_LOGS_DIR=/home/adam/Desktop/big-data-app/logs
 docker compose restart
 ```
 
 Stop the containers without deleting volumes:
 
 ```bash
-cd /home/adam/Desktop/big-data-app
-export APP_LOGS_DIR=/home/adam/Desktop/big-data-app/logs
 docker compose stop
 ```
 
 Stop and remove containers while keeping the named data volumes:
 
 ```bash
-cd /home/adam/Desktop/big-data-app
-export APP_LOGS_DIR=/home/adam/Desktop/big-data-app/logs
 docker compose down
 ```
 
 Stop and remove everything including persisted MinIO and ClickHouse data:
 
 ```bash
-cd /home/adam/Desktop/big-data-app
-export APP_LOGS_DIR=/home/adam/Desktop/big-data-app/logs
 docker compose down -v
 ```
 
@@ -198,21 +186,21 @@ NiFi:
 
 - `https://localhost:8443`
 - Username: `admin`
-- Password: `ChangeMeNifi123!`
+- Password: `${SINGLE_USER_CREDENTIALS_PASSWORD}`
 
 MinIO:
 
 - API: `http://localhost:9000`
 - Console: `http://localhost:9001`
 - Username: `minioadmin`
-- Password: `minioadmin123`
+- Password: `${MINIO_ROOT_PASSWORD}`
 
 ClickHouse:
 
 - HTTP: `http://localhost:8123`
 - Native: `localhost:9002`
 - Username: `analytics_user`
-- Password: `Analytics123!`
+- Password: `${CLICKHOUSE_PASSWORD}`
 - Database: `analytics`
 
 ## 8. How To Verify The Log File And Shared Mount
@@ -220,7 +208,6 @@ ClickHouse:
 Check that the host log file exists:
 
 ```bash
-cd /home/adam/Desktop/big-data-app
 ls -lah logs
 tail -f logs/app.log
 ```
@@ -257,7 +244,7 @@ Recommended MinIO settings in `PutS3Object`:
 
 - Endpoint override: `http://minio:9000`
 - Access key: `minioadmin`
-- Secret key: `minioadmin123`
+- Secret key: `${MINIO_ROOT_PASSWORD}`
 - Bucket example: `raw-app-logs`
 
 ### Flow B: Curated Load To ClickHouse
@@ -300,7 +287,7 @@ Fast end-to-end checks I recommend
 
 - Open http://localhost:3000 and generate some traffic.
   Confirm logs are growing:
-- tail -f /home/adam/Desktop/big-data-app/logs/app.log
+- tail -f ./logs/app.log
 - Confirm NiFi can see the same file:
 - docker exec -it bigdata-nifi tail -n 20 /opt/nifi/app-logs/app.log
 - Open NiFi UI and create a simple TailFile processor pointed at:
@@ -356,11 +343,11 @@ NiFi uses a self-signed certificate, so your browser will likely show a warning 
 Login values:
 
 - NiFi username: `admin`
-- NiFi password: `ChangeMeNifi123!`
+- NiFi password: `${SINGLE_USER_CREDENTIALS_PASSWORD}`
 - MinIO username: `minioadmin`
-- MinIO password: `minioadmin123`
+- MinIO password: `${MINIO_ROOT_PASSWORD}`
 - ClickHouse username: `analytics_user`
-- ClickHouse password: `Analytics123!`
+- ClickHouse password: `${CLICKHOUSE_PASSWORD}`
 
 What each UI is for:
 
@@ -391,9 +378,7 @@ Run these commands from the VM terminal.
 If you are following this guide after the credentials fix, these commands use the dedicated ClickHouse user we created for network access:
 
 ```bash
-docker exec -i bigdata-clickhouse clickhouse-client \
-  --user analytics_user \
-  --password 'Analytics123!' <<'SQL'
+docker compose exec -T clickhouse sh -c 'exec clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD"' <<'SQL'
 CREATE DATABASE IF NOT EXISTS analytics;
 
 CREATE TABLE IF NOT EXISTS analytics.app_logs_curated
@@ -495,7 +480,7 @@ Inside the `bigdata-pipeline` process group:
 8. Open the `Properties` tab.
 9. Set:
    - `Access Key ID` = `minioadmin`
-   - `Secret Access Key` = `minioadmin123`
+   - `Secret Access Key` = `${MINIO_ROOT_PASSWORD}`
    - `Use Default Credentials` = `false`
 10. Click `Apply`.
 11. Back in the Controller Services table, click the lightning bolt `Enable`.
@@ -750,7 +735,7 @@ Configure `InvokeHTTP`:
    - `HTTP URL` = `http://clickhouse:8123/?query=INSERT%20INTO%20analytics.app_logs_curated%20FORMAT%20JSONEachRow`
    - `Request Content-Type` = `application/json`
    - `Request Username` = `analytics_user`
-   - `Request Password` = `Analytics123!`
+   - `Request Password` = `${CLICKHOUSE_PASSWORD}`
 5. Click `Apply`
 
 Recommended relationship handling:
@@ -807,8 +792,8 @@ Verify MinIO bucket objects:
 Verify ClickHouse rows:
 
 ```bash
-docker exec -it bigdata-clickhouse clickhouse-client --user analytics_user --password 'Analytics123!' --query "SELECT count() FROM analytics.app_logs_curated"
-docker exec -it bigdata-clickhouse clickhouse-client --user analytics_user --password 'Analytics123!' --query 'SELECT ts,event,route,method,status_code,response_time_ms FROM analytics.app_logs_dashboard ORDER BY ts DESC LIMIT 20 FORMAT PrettyCompactMonoBlock'
+docker compose exec -T clickhouse sh -c 'exec clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" "$@"' sh --query "SELECT count() FROM analytics.app_logs_curated"
+docker compose exec -T clickhouse sh -c 'exec clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" "$@"' sh --query 'SELECT ts,event,route,method,status_code,response_time_ms FROM analytics.app_logs_dashboard ORDER BY ts DESC LIMIT 20 FORMAT PrettyCompactMonoBlock'
 ```
 
 ### 12.10 What Dashboard Can You View Right Now
@@ -826,7 +811,7 @@ What you are seeing at `http://localhost:8123`:
 - In current ClickHouse builds, the HTTP endpoint can also expose the embedded ClickStack UI.
 - If it asks for a username and password, use:
   - Username: `analytics_user`
-  - Password: `Analytics123!`
+  - Password: `${CLICKHOUSE_PASSWORD}`
 - If it asks for a database, use `analytics`
 
 For ClickHouse today, your best options are:

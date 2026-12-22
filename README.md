@@ -1,372 +1,146 @@
-# Behavioral Commerce Demo
+# Commerce Event Analytics Pipeline
 
-This is a Next.js storefront and analytics demo built to show a complete commerce-plus-data-pipeline workflow.
+This project follows a storefront interaction from the browser to a ClickHouse query. The Next.js app records activity for its own admin dashboard and writes structured logs for a separate NiFi analytics pipeline.
 
-The application has two equally important parts:
+## Features
 
-- a working demo storefront with catalog browsing, product detail views, cart actions, checkout, and an admin dashboard backed by MongoDB
-- a file-based analytics pipeline that writes structured logs to disk, ingests them with Apache NiFi, lands raw data in MinIO, and loads curated records into ClickHouse for BI
+- Browse, search, filter, and sort the product catalog. Open a product, change the cart, and complete a demo checkout.
+- Record session events, page views, product views and time spent, cart actions, checkout activity, scroll depth, and click position.
+- Inspect session counts, activity, orders, and revenue in the MongoDB-backed admin dashboard.
+- Tail the JSON log with NiFi, archive raw events in MinIO, and shape the records for ClickHouse queries. The project includes a manual setup guide for the two NiFi flows.
+- Query curated data in ClickHouse or connect a BI client such as Power BI. The Next.js admin dashboard runs independently of the ClickHouse pipeline.
 
-The goal is not to simulate a polished production store. The goal is to generate useful user-behavior and commerce data and move that data through a realistic pipeline.
+## Tech stack
 
-## Overview
+| Role | Tools |
+| --- | --- |
+| Storefront and admin | Next.js App Router, React, TypeScript, Tailwind CSS |
+| Server and logging | Custom Node.js server and Pino JSON logs |
+| Operational data | MongoDB and Mongoose |
+| Ingestion and transformation | Apache NiFi |
+| Raw storage | MinIO |
+| Analytical queries | ClickHouse |
+| Local runtime | Docker Compose |
 
-- Browse products at `/`
-- View product detail pages at `/product/[id]`
-- Add items to cart and proceed through checkout at `/checkout`
-- Inspect app-level analytics at `/admin`
-- Track browser behavior such as sessions, page views, scroll depth, click position, product views, and cart actions
-- Persist orders and product/catalog data in MongoDB
-- Stream server and app activity into `logs/app.log`
-- Ingest raw logs through NiFi into MinIO and ClickHouse
+## Architecture
 
-## What Lives Where
+```mermaid
+flowchart TD
+    browser["Storefront interactions"] --> app["Next.js tracking and checkout APIs"]
+    app --> mongo[("MongoDB events and orders")]
+    mongo --> admin["App admin dashboard"]
+    app --> log["Shared JSON log"]
+    server["Node.js request logs"] --> log
+    log --> raw["NiFi · ingest"]
+    raw --> minio[("MinIO · raw events")]
+    minio --> curate["NiFi · transform"]
+    curate --> ch[("ClickHouse · curated records")]
+    ch --> bi["SQL or optional BI client"]
+```
 
-- MongoDB stores products, events, and orders used by the app runtime and admin dashboard.
-- The local log file is the raw source for the big-data pipeline.
-- NiFi is the ETL layer that reads the log file, stages raw data, and transforms it for analytics.
-- MinIO is the object-store landing zone for raw log archives.
-- ClickHouse is the analytical store used for curated reporting tables and downstream BI tools such as Power BI.
+MongoDB serves the storefront and its admin page. The log pipeline uses a separate storage and query path.
 
-MongoDB is still required. The analytics pipeline is additive and does not replace the existing app database.
+## Setup and execution
 
-## Product Experience
+Use Docker Engine with Compose v2 and Bash on Linux or WSL. Run this demo on a trusted local machine with sample activity and fictitious checkout details.
 
-The storefront is seeded automatically with demo products and behaves like a small B2C catalog:
+### 1. Clone and configure
 
-- search by product name, category, or description
-- filter by category and price band
-- sort by featured order, price, or name
-- open a product detail page for a richer product view
-- add or remove items from a client-side cart
-- complete a multi-step checkout flow that creates an order record
+```bash
+git clone https://github.com/AdamAitOufkir/data-analytics-pipeline.git
+cd data-analytics-pipeline
+mkdir -p logs
+cp -n .env.example .env
+pwd
+```
 
-## User-Facing Pages
+Edit `.env`. Set `APP_LOGS_DIR` to the absolute path of the new `logs/` directory. Fill in the four password variables with different URL-safe values of at least 16 characters. The MongoDB password is interpolated into a connection URI.
 
-- `/` Product catalog with search, filters, sorting, and product cards
-- `/product/[id]` Product detail page with product image, description, price, and add-to-cart action
-- `/checkout` Multi-step checkout flow that submits the cart to MongoDB-backed order creation
-- `/admin` Dashboard with event counts, session counts, revenue, order activity, and engagement metrics
+| Setting | Used by |
+| --- | --- |
+| `APP_LOGS_DIR` | Host directory shared by the app and NiFi |
+| `SINGLE_USER_CREDENTIALS_PASSWORD` | NiFi console login |
+| `MINIO_ROOT_PASSWORD` | MinIO and the NiFi object-store controller service |
+| `CLICKHOUSE_PASSWORD` | ClickHouse and the NiFi load flow |
+| `MONGO_INITDB_ROOT_PASSWORD` | MongoDB and the storefront connection |
 
-## Tracking And Events
+Docker initializes database credentials on a fresh volume. Changing `.env` alone does not rotate credentials in an existing database.
 
-The browser tracking layer creates anonymous identifiers and sends structured events to the API. Events are batched when possible and flushed automatically.
+### 2. Start the services and generate activity
 
-Each event stored in MongoDB follows this shape:
+```bash
+docker compose config --quiet
+docker compose up -d --build
+docker compose ps
+```
 
-- `event_type`: string
-- `user_id`: string
-- `session_id`: string
-- `timestamp`: server-added `Date`
-- `metadata`: object
+| Service | Address | What to open |
+| --- | --- | --- |
+| Storefront | http://localhost:3000 | Catalog, products, cart, and checkout |
+| App admin | http://localhost:3000/admin | MongoDB-backed engagement and order metrics |
+| NiFi | https://localhost:8443/nifi | Flow canvas |
+| MinIO | http://localhost:9001 | Bucket and object browser |
+| ClickHouse | http://localhost:8123 | HTTP endpoint for queries |
+| MongoDB | `localhost:27017` | Operational product, order, and event data |
 
-Common event types:
+Browse the catalog, open a product, add it to the cart, and complete a demo checkout. Check the resulting server and activity records:
 
-- `session_start`
-- `session_end`
-- `page_view`
-- `product_view`
-- `product_view_duration`
-- `product_click`
-- `add_to_cart`
-- `remove_from_cart`
-- `checkout_step_continue`
-- `checkout_submit`
-- `checkout_success`
-- `scroll_depth`
-- `click_position`
+```bash
+tail -n 10 logs/app.log
+docker compose exec -T nifi tail -n 10 /opt/nifi/app-logs/app.log
+```
 
-`POST /api/track` accepts either a single event or an array of events. Payloads are validated server-side, and batches are limited to 100 events per request.
+The app writes the file at `/app/logs/app.log`. NiFi mounts it read-only at `/opt/nifi/app-logs/app.log`.
 
-Example payload:
+### 3. Configure the NiFi flows
+
+Compose starts the component services. Create the two flows on the NiFi canvas. The [step-by-step runbook](BIGDATA_PIPELINE_RUNBOOK.md#12-step-by-step-nifi-ui-setup) shows each processor and setting.
+
+1. In MinIO, create the `raw-app-logs` bucket. Use `http://minio:9000` for NiFi’s internal S3 endpoint.
+2. In ClickHouse, create `analytics.app_logs_curated` and `analytics.app_logs_dashboard` using the SQL in the [runbook](BIGDATA_PIPELINE_RUNBOOK.md#123-create-the-clickhouse-database-and-tables).
+3. Configure the raw ingest flow. Use `TailFile` on `/opt/nifi/app-logs/app.log`, split the JSON lines as needed, then use `PutS3Object` to archive them.
+4. Configure the curated load flow. List and fetch the MinIO objects, transform the records, and insert them into ClickHouse. From NiFi, use the internal ClickHouse endpoint at `http://clickhouse:8123`.
+5. Start the raw flow, then the curated flow. Generate another event, check that a raw object arrives in MinIO, and query the curated table.
+
+```bash
+docker compose exec -T clickhouse sh -c 'exec clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --query "SELECT count() FROM analytics.app_logs_curated"'
+```
+
+A BI client can query the `analytics.app_logs_dashboard` view once the load flow is running. The [runbook’s verification steps](BIGDATA_PIPELINE_RUNBOOK.md#129-verify-each-stage) cover the raw bucket, curated rows, and dashboard options.
+
+### 4. Develop or stop the demo
+
+The Compose setup is the complete pipeline. To work on just the web app outside Docker, use a compatible Node.js installation and a reachable development MongoDB instance. Supply `MONGODB_URI`, optionally set `MONGODB_DB` and `APP_LOG_FILE`, then start the custom dev server:
+
+```bash
+npm ci
+npm run dev
+```
+
+Run `docker compose stop` to stop the container stack and keep its stored data.
+
+## Events and code paths
+
+`POST /api/track` accepts a single event or a batch of up to 100. Events identify the action, browser user, and session. The server assigns the timestamp. Metadata varies with the action.
 
 ```json
 {
   "event_type": "add_to_cart",
-  "user_id": "uuid-value",
-  "session_id": "uuid-value",
+  "user_id": "demo-user-id",
+  "session_id": "demo-session-id",
   "metadata": {
-    "product_id": "...",
-    "product_name": "...",
+    "product_id": "demo-product-id",
+    "product_name": "Demo keyboard",
     "price": 129
   }
 }
 ```
 
-## Analytics Pipeline
-
-The pipeline is built around the shared log file written by the app and the services defined in `docker-compose.yml`.
-
-### Pipeline Flow
-
-`Web App -> shared log file -> Apache NiFi -> MinIO -> Apache NiFi -> ClickHouse -> Power BI`
-
-### How It Works
-
-1. The custom Node server writes structured JSON log lines to `/app/logs/app.log` inside the web-app container.
-2. The `app-logs` Docker volume mounts that same file to the host at `./logs/app.log` and to NiFi at `/opt/nifi/app-logs/app.log`.
-3. NiFi tails the file and can write raw event objects into MinIO as immutable archive data.
-4. A second NiFi flow reads the raw objects from MinIO, parses and reshapes them, and inserts curated rows into ClickHouse.
-5. Power BI connects to ClickHouse for reporting and dashboarding.
-
-### Why The Pipeline Exists
-
-- The app already emits MongoDB-backed events for its built-in dashboard, but file-based logs are a better fit for ETL, replay, and lake-style processing.
-- NiFi can ingest the same source file repeatedly, which makes the pipeline easy to observe and rebuild.
-- MinIO gives you a cheap raw-data landing zone.
-- ClickHouse gives you a fast analytical target for aggregations, dashboards, and BI queries.
-
-### Logged Data
-
-The raw log stream is intended to contain:
-
-- HTTP access logs from the custom server
-- activity events from `/api/track`
-- checkout pipeline events from `/api/checkout`
-- error events and ingestion summaries
-
-Typical fields in the raw stream include:
-
-- `timestamp`
-- `event`
-- `route`
-- `method`
-- `responseTimeMs`
-- `userAgent`
-- `statusCode`
-- `activityType`
-- `userId`
-- `sessionId`
-- `metadata`
-
-### Storage And Routing
-
-- Host path: `/home/adam/Desktop/big-data-app/logs/app.log`
-- Web app path: `/app/logs/app.log`
-- NiFi path: `/opt/nifi/app-logs/app.log`
-
-The `app-logs` volume is shared across the web app and NiFi. NiFi reads the exact same file the app writes.
-
-### Recommended NiFi Flow Structure
-
-Flow A: raw ingest to MinIO
-
-- `TailFile`
-- `SplitText` or `SplitRecord`
-- `PutS3Object`
-
-Flow B: curated load to ClickHouse
-
-- `ListS3`
-- `FetchS3Object`
-- `QueryRecord` or `JoltTransformJSON`
-- `PutDatabaseRecord` or `PutSQL`
-
-Recommended S3-compatible settings for MinIO:
-
-- endpoint override: `http://minio:9000`
-- access key: `minioadmin`
-- secret key: `minioadmin123`
-
-Recommended ClickHouse settings:
-
-- host: `clickhouse`
-- HTTP port: `8123`
-- database: `analytics`
-
-### Operational Caveat
-
-The app still depends on MongoDB for products, orders, and its current admin dashboard. The analytics stack is meant to complement that runtime, not replace it.
-
-## Architecture And Code Paths
-
-Important files and responsibilities:
-
-- `server.js`: custom Node bootstrap and request logging
-- `app/api/track/route.ts`: event validation and persistence
-- `app/api/checkout/route.ts`: order creation from checkout submissions
-- `components/tracking/tracking-provider.tsx`: session, page, scroll, and click tracking
-- `lib/tracking/client.ts`: client-side batching and flush logic
-- `lib/products.ts`: product seed and read helpers
-- `lib/tracking/dashboard.ts`: MongoDB aggregations for the admin dashboard
-- `lib/mongodb.ts`: shared MongoDB connection helper
-- `models/Event.ts`, `models/Order.ts`, `models/Product.ts`: database schemas
-
-## Services In Docker Compose
-
-`docker-compose.yml` starts the full demo stack:
-
-- `web-app`: Next.js storefront, APIs, and file logger
-- `mongodb`: application database for products, events, and orders
-- `nifi`: ingestion and transformation layer for the analytics pipeline
-- `minio`: raw object storage for log archives
-- `clickhouse`: analytics database for curated reporting tables
-
-The `app-logs` volume is bound to the host `logs/` directory through `APP_LOGS_DIR`, so the web app and NiFi can share the same physical log file.
-
-## Environment Variables
-
-Create a `.env` or `.env.local` file with at least:
-
-```env
-MONGODB_URI=mongodb://admin:admin123@mongodb:27017/demo_ecommerce?authSource=admin
-MONGODB_DB=demo_ecommerce
-APP_LOG_FILE=/app/logs/app.log
-```
-
-Optional but useful:
-
-```env
-APP_LOGS_DIR=/home/adam/Desktop/big-data-app/logs
-```
-
-If `MONGODB_DB` is omitted, the app defaults to `demo_ecommerce`.
-
-## Local Development
-
-Install dependencies and run the app:
-
-```bash
-npm install
-npm run dev
-```
-
-Open http://localhost:3000 in your browser.
-
-Available scripts:
-
-- `npm run dev`: start the custom Next.js development server
-- `npm run build`: build the production app
-- `npm run start`: run the production server
-- `npm run lint`: run ESLint
-
-## Docker And Runtime Commands
-
-Build and start the stack:
-
-```bash
-cd /home/adam/Desktop/big-data-app
-mkdir -p logs
-chmod 755 logs
-export APP_LOGS_DIR=/home/adam/Desktop/big-data-app/logs
-docker compose up -d --build
-```
-
-Start an existing stack:
-
-```bash
-cd /home/adam/Desktop/big-data-app
-export APP_LOGS_DIR=/home/adam/Desktop/big-data-app/logs
-docker compose up -d
-```
-
-Restart the stack:
-
-```bash
-cd /home/adam/Desktop/big-data-app
-export APP_LOGS_DIR=/home/adam/Desktop/big-data-app/logs
-docker compose restart
-```
-
-Stop without removing volumes:
-
-```bash
-cd /home/adam/Desktop/big-data-app
-export APP_LOGS_DIR=/home/adam/Desktop/big-data-app/logs
-docker compose stop
-```
-
-Stop and remove containers:
-
-```bash
-cd /home/adam/Desktop/big-data-app
-export APP_LOGS_DIR=/home/adam/Desktop/big-data-app/logs
-docker compose down
-```
-
-Stop and remove everything including persisted volumes:
-
-```bash
-cd /home/adam/Desktop/big-data-app
-export APP_LOGS_DIR=/home/adam/Desktop/big-data-app/logs
-docker compose down -v
-```
-
-## Service Access
-
-Web app:
-
-- `http://localhost:3000`
-
-NiFi:
-
-- `https://localhost:8443`
-- username: `admin`
-- password: `ChangeMeNifi123!`
-
-MinIO:
-
-- API: `http://localhost:9000`
-- Console: `http://localhost:9001`
-- username: `minioadmin`
-- password: `minioadmin123`
-
-ClickHouse:
-
-- HTTP: `http://localhost:8123`
-- Native: `localhost:9002`
-- username: `analytics_user`
-- password: `Analytics123!`
-- database: `analytics`
-
-## Verifying The Shared Log File
-
-Check the host log file:
-
-```bash
-cd /home/adam/Desktop/big-data-app
-ls -lah logs
-tail -f logs/app.log
-```
-
-Check the web-app container:
-
-```bash
-docker exec -it bigdata-web-app ls -lah /app/logs
-docker exec -it bigdata-web-app tail -f /app/logs/app.log
-```
-
-Check the NiFi container:
-
-```bash
-docker exec -it bigdata-nifi ls -lah /opt/nifi/app-logs
-docker exec -it bigdata-nifi tail -f /opt/nifi/app-logs/app.log
-```
-
-## Suggested Demo Sequence
-
-1. Start the stack with `docker compose up -d --build`.
-2. Open the storefront at `http://localhost:3000`.
-3. Browse products, open a detail page, and add an item to cart.
-4. Complete checkout so MongoDB receives a new order.
-5. Show the raw log file growing in `logs/app.log`.
-6. Show NiFi reading the same file from `/opt/nifi/app-logs/app.log`.
-7. Explain that NiFi writes raw logs to MinIO and curated data to ClickHouse.
-8. Open the admin dashboard at `/admin` to show MongoDB-backed analytics.
-9. Connect Power BI to ClickHouse for downstream reporting.
-
-## Repository Layout
-
-- `app/`: Next.js app routes, pages, and APIs
-- `components/`: storefront UI, cart, tracking, and layout components
-- `lib/`: database, product, logging, and tracking helpers
-- `models/`: MongoDB/Mongoose schemas
-- `public/products/`: product artwork assets
-- `types/`: shared TypeScript types
-
-## Notes
-
-- This is a demo commerce app, not a production storefront.
-- The app database is MongoDB, and the analytics pipeline is a separate file-based data path layered on top.
-- Product data is auto-seeded, so the catalog is ready after the first database connection.
-- If the analytics pipeline is not needed, the storefront and admin dashboard still work with MongoDB alone.
+| File | Purpose |
+| --- | --- |
+| [lib/tracking/client.ts](lib/tracking/client.ts) | Browser event queue and delivery |
+| [Tracking API](app/api/track/route.ts) | Validates batches and records activity |
+| [Checkout API](app/api/checkout/route.ts) | Creates demo orders and logs checkout steps |
+| [server.js](server.js) and [lib/logger.cjs](lib/logger.cjs) | Node.js server and JSON logging |
+| [lib/tracking/dashboard.ts](lib/tracking/dashboard.ts) | Aggregations for the app admin page |
+| [BIGDATA_PIPELINE_RUNBOOK.md](BIGDATA_PIPELINE_RUNBOOK.md) | Processor settings, schema, verification, and troubleshooting |

@@ -4,14 +4,12 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: bigdata-web-app
-    env_file:
-      - .env
     environment:
       NODE_ENV: production
       PORT: 3000
       HOSTNAME: 0.0.0.0
       APP_LOG_FILE: /app/logs/app.log
-      MONGODB_URI: mongodb://admin:admin123@mongodb:27017/demo_ecommerce?authSource=admin
+      MONGODB_URI: mongodb://admin:${MONGO_INITDB_ROOT_PASSWORD:?Set MONGO_INITDB_ROOT_PASSWORD}@mongodb:27017/demo_ecommerce?authSource=admin
       MONGODB_DB: demo_ecommerce
     ports:
       - "3000:3000"
@@ -31,7 +29,7 @@ services:
       NIFI_WEB_HTTPS_PORT: 8443
       NIFI_WEB_PROXY_HOST: localhost:8443
       SINGLE_USER_CREDENTIALS_USERNAME: admin
-      SINGLE_USER_CREDENTIALS_PASSWORD: ChangeMeNifi123!
+      SINGLE_USER_CREDENTIALS_PASSWORD: ${SINGLE_USER_CREDENTIALS_PASSWORD:?Set SINGLE_USER_CREDENTIALS_PASSWORD}
     ports:
       - "8443:8443"
     volumes:
@@ -45,7 +43,7 @@ services:
     container_name: bigdata-minio
     environment:
       MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin123
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD}
     command: server /data --console-address ":9001"
     ports:
       - "9000:9000"
@@ -62,7 +60,7 @@ services:
     environment:
       CLICKHOUSE_DB: analytics
       CLICKHOUSE_USER: analytics_user
-      CLICKHOUSE_PASSWORD: Analytics123!
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD}
     ports:
       - "8123:8123"
       - "9002:9000"
@@ -77,7 +75,7 @@ services:
     container_name: bigdata-mongodb
     environment:
       MONGO_INITDB_ROOT_USERNAME: admin
-      MONGO_INITDB_ROOT_PASSWORD: admin123
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:?Set MONGO_INITDB_ROOT_PASSWORD}
       MONGO_INITDB_DATABASE: demo_ecommerce
     ports:
       - "27017:27017"
@@ -87,7 +85,7 @@ services:
       test:
         [
           "CMD-SHELL",
-          "mongosh --quiet --username admin --password admin123 --authenticationDatabase admin --eval 'db.adminCommand({ ping: 1 }).ok' || exit 1",
+          "mongosh --quiet --username admin --password ${MONGO_INITDB_ROOT_PASSWORD:?Set MONGO_INITDB_ROOT_PASSWORD} --authenticationDatabase admin --eval 'db.adminCommand({ ping: 1 }).ok' || exit 1",
         ]
       interval: 10s
       timeout: 5s
@@ -109,7 +107,7 @@ volumes:
     driver_opts:
       type: none
       o: bind
-      device: ${APP_LOGS_DIR:-/home/adam/Desktop/big-data-app/logs}
+      device: ${APP_LOGS_DIR:?Set APP_LOGS_DIR to an absolute path}
   minio-data:
     name: minio-data
   clickhouse-data:
